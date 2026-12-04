@@ -1,5 +1,10 @@
 # GemiProxy
 
+<p align="center">
+  <img src="assets/preview.jpg" alt="GemiProxy Icons" width="720" />
+</p>
+
+
 超轻量级 macOS 原生菜单栏透明代理工具，专门解决 Google **Gemini.app**（基于 `grpc-swift` + `Network.framework` `NWConnection`）无视 macOS 系统代理与终端环境变量的问题，**无需开启全局 TUN 模式**，也**无需修改 Clash Verge / Surge 等现有代理软件配置**。
 
 ## 核心特性
