@@ -1,4 +1,4 @@
-# GemiProxy
+# GemiProxy 基米代
 
 <p align="center">
   <img src="assets/preview.jpg" alt="GemiProxy Icons" width="720" />
