@@ -1,6 +1,11 @@
-# GemiProxy
+# GemiProxy 基米代
+
+<p align="center">
+  <img src="assets/preview.jpg" alt="GemiProxy Icons" width="720" />
+</p>
 
 超轻量级 macOS 原生菜单栏透明代理工具，专门解决 Google **Gemini.app**（基于 `grpc-swift` + `Network.framework` `NWConnection`）无视 macOS 系统代理与终端环境变量的问题，**无需开启全局 TUN 模式**，也**无需修改 Clash Verge / Surge 等现有代理软件配置**。
+同时对**Antigravity 反重力桌面端**也生效。
 
 ## 核心特性
 
@@ -49,11 +54,21 @@ chmod +x build.sh
 # 1. 编译当前架构的 GemiProxy.app
 ./build.sh
 
-# 2. 编译 Apple Silicon + Intel 通用版本并生成可分发 DMG
+# 2. 分开编译 Apple Silicon 与 Intel 两个独立安装包（推荐分开分发）
+./build.sh --all --dmg
+# 也可单独编译某一架构：
+# ./build.sh --arm64 --dmg
+# ./build.sh --intel --dmg
+
+# 3. 编译 Apple Silicon + Intel 通用版本并生成单个 DMG
 ./build.sh --universal --dmg
 ```
 
-构建产物位于 `dist/GemiProxy.app`（以及可选的 `dist/GemiProxy.dmg`）。
+构建产物位于 `dist/`：
+- 默认 / `--universal`：`dist/GemiProxy.app` 与 `dist/GemiProxy.dmg`
+- `--arm64`：`dist/arm64/GemiProxy.app` 与 `dist/GemiProxy-arm64.dmg`
+- `--intel`：`dist/x86_64/GemiProxy.app` 与 `dist/GemiProxy-x86_64.dmg`
+- `--all`：同时生成上述两份独立的 `.app` 和 `.dmg`
 
 ## 使用方式
 
