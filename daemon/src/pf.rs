@@ -181,12 +181,15 @@ fn get_bypass_domains(service: &str) -> Vec<String> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    if text.contains("There aren't any bypass domains") {
+    if text
+        .to_ascii_lowercase()
+        .contains("there aren't any bypass domains")
+    {
         return Vec::new();
     }
     text.lines()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.contains(' '))
         .collect()
 }
 

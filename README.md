@@ -1,12 +1,6 @@
-# GemiProxy 基米代
-
-<p align="center">
-  <img src="assets/preview.jpg" alt="GemiProxy Icons" width="720" />
-</p>
-
+# GemiProxy
 
 超轻量级 macOS 原生菜单栏透明代理工具，专门解决 Google **Gemini.app**（基于 `grpc-swift` + `Network.framework` `NWConnection`）无视 macOS 系统代理与终端环境变量的问题，**无需开启全局 TUN 模式**，也**无需修改 Clash Verge / Surge 等现有代理软件配置**。
-同时对**Antigravity 反重力桌面端**也生效。
 
 ## 核心特性
 
@@ -15,9 +9,11 @@
   - 使用独立子锚点 `com.apple/gemiproxy`，**绝不修改用户的 `/etc/pf.conf`**；
   - 使用 `pfctl -E` / `-X <token>` 引用计数，退出或关闭时不会误关用户自带防火墙或其他软件的 `pf` 规则；
   - 使用 `198.19.200.0/24` Fake-IP 网段，完全避开 Clash 默认的 `198.18.0.0/16`。
-- **可自定义目标域名（实时热生效）**：
-  - 托盘菜单内置 **「目标域名管理 → 编辑域名列表...」**（多行编辑器，每行一个域名，支持 `#` 注释与 `*.` 前缀），保存后立刻动态更新 `/etc/resolver/` 并刷新系统 DNS 缓存，无需重启。
-  - 同时支持**精确子域名**（如只填 `robinfrontend-pa.googleapis.com`、`aicode.googleapis.com`，影响面最小）和**父域名**（如 `googleapis.com`），并内置 3 档快速预设（最小精准范围 / 推荐默认 / 宽范围）。
+- **可自定义目标域名（多选预设 + 手动编辑，实时热生效）**：
+  - 托盘菜单 **「目标域名管理」** 内置多选预设，可同时勾选接管多个 AI 客户端流量：
+    - **Gemini**：`googleapis.com`、`google.com`（默认开启）
+    - **ChatGPT**：`openai.com`、`chatgpt.com`、`oaistatic.com`、`oaiusercontent.com`、`oaistatsig.com`
+  - 同时保留 **「编辑域名列表...」**（`⌘D`，多行编辑器，支持 `#` 注释与 `*.` 前缀），保存后立刻动态更新 `/etc/resolver/` 并刷新系统 DNS 缓存，无需重启。
 - **免密一键开关**：首次开启时弹出一次管理员密码框安装 `LaunchDaemon`，之后在菜单栏点开关即可秒切，无需重复输密码。
 - **自动跟随系统代理**：自动通过 `scutil --proxy` 读取当前 macOS 系统代理（支持 Clash Verge、Surge、V2Ray 等的 HTTP / SOCKS5 代理），也支持手动指定。
 
@@ -53,21 +49,11 @@ chmod +x build.sh
 # 1. 编译当前架构的 GemiProxy.app
 ./build.sh
 
-# 2. 分开编译 Apple Silicon 与 Intel 两个独立安装包（推荐分开分发）
-./build.sh --all --dmg
-# 也可单独编译某一架构：
-# ./build.sh --arm64 --dmg
-# ./build.sh --intel --dmg
-
-# 3. 编译 Apple Silicon + Intel 通用版本并生成单个 DMG
+# 2. 编译 Apple Silicon + Intel 通用版本并生成可分发 DMG
 ./build.sh --universal --dmg
 ```
 
-构建产物位于 `dist/`：
-- 默认 / `--universal`：`dist/GemiProxy.app` 与 `dist/GemiProxy.dmg`
-- `--arm64`：`dist/arm64/GemiProxy.app` 与 `dist/GemiProxy-arm64.dmg`
-- `--intel`：`dist/x86_64/GemiProxy.app` 与 `dist/GemiProxy-x86_64.dmg`
-- `--all`：同时生成上述两份独立的 `.app` 和 `.dmg`
+构建产物位于 `dist/GemiProxy.app`（以及可选的 `dist/GemiProxy.dmg`）。
 
 ## 使用方式
 

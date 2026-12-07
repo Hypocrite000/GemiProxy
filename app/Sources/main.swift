@@ -18,16 +18,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keyUpstream = "GemiProxy.Upstream"
     private let keyDomains = "GemiProxy.Domains"
 
-    private static let defaultDomains = ["googleapis.com"]
-    private static let minimalGeminiDomains = [
-        "robinfrontend-pa.googleapis.com",
-        "aicode.googleapis.com",
-        "signaler-pa.googleapis.com",
-        "notifications-pa.googleapis.com",
-        "feedback-pa.googleapis.com",
-        "accountlinking-pa.googleapis.com",
+    private static let geminiPresetDomains = ["googleapis.com", "google.com"]
+    private static let chatGPTPresetDomains = [
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "oaistatsig.com",
     ]
-    private static let broadGoogleDomains = ["googleapis.com", "google.com"]
+    private static let defaultDomains = geminiPresetDomains
 
     private var configuredUpstream: String {
         get { defaults.string(forKey: keyUpstream) ?? "auto" }
@@ -135,23 +134,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editItem.target = self
         domainsMenu.addItem(editItem)
 
-        // Presets submenu
-        let presetMenu = NSMenu()
-        let pMinimal = NSMenuItem(title: "最小精准范围（仅 Gemini 核心子域名）", action: #selector(applyPresetMinimal), keyEquivalent: "")
-        pMinimal.target = self
-        presetMenu.addItem(pMinimal)
+        // Multi-select preset toggles (can enable Gemini and ChatGPT simultaneously)
+        let currentSet = Set(configuredDomains)
+        let geminiOn = Self.geminiPresetDomains.allSatisfy { currentSet.contains($0) }
+        let chatGPTOn = Self.chatGPTPresetDomains.allSatisfy { currentSet.contains($0) }
 
-        let pDefault = NSMenuItem(title: "推荐默认（googleapis.com）", action: #selector(applyPresetDefault), keyEquivalent: "")
-        pDefault.target = self
-        presetMenu.addItem(pDefault)
+        domainsMenu.addItem(.separator())
 
-        let pBroad = NSMenuItem(title: "宽范围（googleapis.com + google.com）", action: #selector(applyPresetBroad), keyEquivalent: "")
-        pBroad.target = self
-        presetMenu.addItem(pBroad)
+        let pGemini = NSMenuItem(
+            title: "Gemini（googleapis.com, google.com）",
+            action: #selector(togglePresetGemini),
+            keyEquivalent: ""
+        )
+        pGemini.target = self
+        pGemini.state = geminiOn ? .on : .off
+        domainsMenu.addItem(pGemini)
 
-        let presetRoot = NSMenuItem(title: "快速预设", action: nil, keyEquivalent: "")
-        presetRoot.submenu = presetMenu
-        domainsMenu.addItem(presetRoot)
+        let pChatGPT = NSMenuItem(
+            title: "ChatGPT（openai.com, chatgpt.com 等）",
+            action: #selector(togglePresetChatGPT),
+            keyEquivalent: ""
+        )
+        pChatGPT.target = self
+        pChatGPT.state = chatGPTOn ? .on : .off
+        domainsMenu.addItem(pChatGPT)
 
         domainsMenu.addItem(.separator())
 
@@ -308,18 +314,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func applyPresetMinimal() {
-        configuredDomains = Self.minimalGeminiDomains
-        applyConfigIfRunning()
+    @objc private func togglePresetGemini() {
+        togglePreset(Self.geminiPresetDomains)
     }
 
-    @objc private func applyPresetDefault() {
-        configuredDomains = Self.defaultDomains
-        applyConfigIfRunning()
+    @objc private func togglePresetChatGPT() {
+        togglePreset(Self.chatGPTPresetDomains)
     }
 
-    @objc private func applyPresetBroad() {
-        configuredDomains = Self.broadGoogleDomains
+    private func togglePreset(_ presetDomains: [String]) {
+        let current = configuredDomains
+        let currentSet = Set(current)
+        let isAllEnabled = presetDomains.allSatisfy { currentSet.contains($0) }
+
+        if isAllEnabled {
+            let presetSet = Set(presetDomains)
+            let remaining = current.filter { !presetSet.contains($0) }
+            if remaining.isEmpty {
+                showAlert(title: "至少保留一个目标域名", message: "如需暂停代理，请直接点击菜单栏的「关闭 GemiProxy」。")
+                return
+            }
+            configuredDomains = remaining
+        } else {
+            configuredDomains = current + presetDomains
+        }
         applyConfigIfRunning()
     }
 
