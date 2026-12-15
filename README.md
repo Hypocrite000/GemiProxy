@@ -21,6 +21,7 @@
   - 同时保留 **「编辑域名列表...」**（`⌘D`，多行编辑器，支持 `#` 注释与 `*.` 前缀），保存后立刻动态更新 `/etc/resolver/` 并刷新系统 DNS 缓存，无需重启。
 - **免密一键开关**：首次开启时弹出一次管理员密码框安装 `LaunchDaemon`，之后在菜单栏点开关即可秒切，无需重复输密码。
 - **自动跟随系统代理**：自动通过 `scutil --proxy` 读取当前 macOS 系统代理（支持 Clash Verge、Surge、V2Ray 等的 HTTP / SOCKS5 代理），也支持手动指定。
+- **反重力 SSD 防护（`Agy_ssd_guard`，临时特性）**：针对 Antigravity 后台长命令写入 `task-N.log` 的全量覆写问题，可在菜单栏一键创建用户态 RAM Disk（`/Volumes/AG_RAMLOG`，默认 128 MB，支持 **50 MB – 1 GB** 随时调节），自动将 `~/.gemini/antigravity/brain/<id>/.system_generated/tasks` 迁入内存盘并实时监听新会话，通过 macOS `IOKit` 实时统计本次及累计已防护的 SSD 写入量；关闭或退出应用时自动回迁日志并卸载内存盘释放内存。
 
 ## 目录结构
 
@@ -38,6 +39,7 @@ GemiProxy/
 │   ├── Info.plist
 │   └── Sources/
 │       ├── main.swift       # NSStatusItem 托盘菜单与开关
+│       ├── AgySsdGuard.swift # 反重力 SSD 防护（RAM Disk 挂载、会话软链接监听与回迁）
 │       ├── IPCClient.swift  # Unix Socket 客户端
 │       └── ServiceInstaller.swift  # LaunchDaemon 一键安装/卸载
 └── build.sh                 # 一键编译打包脚本（支持 Universal & DMG）

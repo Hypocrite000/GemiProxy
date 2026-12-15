@@ -48,6 +48,7 @@ SWIFT_SOURCES=(
     "$ROOT_DIR/app/Sources/IPCClient.swift"
     "$ROOT_DIR/app/Sources/ServiceInstaller.swift"
     "$ROOT_DIR/app/Sources/StatusIcon.swift"
+    "$ROOT_DIR/app/Sources/AgySsdGuard.swift"
     "$ROOT_DIR/app/Sources/main.swift"
 )
 
@@ -135,17 +136,17 @@ build_variant() {
 
     case "$mode" in
         native)
-            swiftc -O "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O "${SWIFT_SOURCES[@]}" -framework AppKit -framework IOKit -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         arm64)
-            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -framework IOKit -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         x86_64)
-            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -framework IOKit -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         universal)
-            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$DIST_DIR/GemiProxy-arm64"
-            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$DIST_DIR/GemiProxy-x86_64"
+            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -framework IOKit -o "$DIST_DIR/GemiProxy-arm64"
+            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -framework IOKit -o "$DIST_DIR/GemiProxy-x86_64"
             lipo -create "$DIST_DIR/GemiProxy-arm64" "$DIST_DIR/GemiProxy-x86_64" -output "$app_dir/Contents/MacOS/GemiProxy"
             rm -f "$DIST_DIR/GemiProxy-arm64" "$DIST_DIR/GemiProxy-x86_64"
             ;;

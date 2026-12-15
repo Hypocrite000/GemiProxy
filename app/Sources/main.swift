@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var autoProxyItem: NSMenuItem!
     private var customProxyItem: NSMenuItem!
     private var domainsMenu: NSMenu!
+    private var ssdGuardRootItem: NSMenuItem!
+    private var ssdGuardMenu: NSMenu!
 
     private var lastStatus: DaemonStatus?
     private var pollTimer: Timer?
@@ -66,12 +68,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         setupMenu()
+        AgySsdGuard.shared.onStatusChange = { [weak self] in
+            self?.rebuildSsdGuardMenu()
+        }
+        AgySsdGuard.shared.restoreStateOnLaunch()
         refreshStatus()
 
         // Lightweight background refresh every 5 seconds to keep icon in sync
         pollTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.refreshStatus()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Automatically restore task logs back to disk and detach RAM disk on exit
+        AgySsdGuard.shared.shutdownSynchronously(clearPreference: false)
     }
 
     private func setupMenu() {
@@ -107,6 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let domainsRoot = NSMenuItem(title: "目标域名管理", action: nil, keyEquivalent: "")
         domainsRoot.submenu = domainsMenu
         menu.addItem(domainsRoot)
+
+        // Agy_ssd_guard submenu (rebuilt dynamically when menu opens)
+        ssdGuardMenu = NSMenu()
+        ssdGuardRootItem = NSMenuItem(title: "反重力 SSD 防护", action: nil, keyEquivalent: "")
+        ssdGuardRootItem.submenu = ssdGuardMenu
+        menu.addItem(ssdGuardRootItem)
 
         menu.addItem(.separator())
 
@@ -198,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "手动：\(configuredUpstream)（点击修改）"
 
         rebuildDomainsMenu()
+        rebuildSsdGuardMenu()
 
         guard let s = status else {
             statusHeaderItem.title = "○ 后台服务未安装（点击启用将自动安装）"
@@ -359,6 +377,167 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatus()
     }
 
+    private func rebuildSsdGuardMenu() {
+        let guardStatus = AgySsdGuard.shared.currentStatus()
+        ssdGuardRootItem.title = guardStatus.enabled
+            ? "反重力 SSD 防护（已开启）"
+            : "反重力 SSD 防护"
+
+        ssdGuardMenu.removeAllItems()
+
+        let headerTitle: String
+        if guardStatus.isBusy {
+            headerTitle = "⏳ 正在处理内存盘..."
+        } else if guardStatus.enabled {
+            headerTitle = "● 防护中 · \(guardStatus.formattedUsage) · \(guardStatus.protectedSessionCount) 个会话"
+        } else {
+            headerTitle = "○ 未开启 · 预设容量 \(guardStatus.configuredSizeMB) MB"
+        }
+        let headerItem = NSMenuItem(title: headerTitle, action: nil, keyEquivalent: "")
+        headerItem.isEnabled = false
+        ssdGuardMenu.addItem(headerItem)
+
+        let sessionSavedStr = AgySsdGuardStatus.formatBytes(guardStatus.sessionSavedWriteBytes)
+        let totalSavedStr = AgySsdGuardStatus.formatBytes(guardStatus.totalSavedWriteBytes)
+        let statsTitle = guardStatus.enabled
+            ? "已防护写入：本次 \(sessionSavedStr) · 累计 \(totalSavedStr)"
+            : "累计已防护写入：\(totalSavedStr)"
+        let statsItem = NSMenuItem(title: statsTitle, action: nil, keyEquivalent: "")
+        statsItem.isEnabled = false
+        ssdGuardMenu.addItem(statsItem)
+
+        ssdGuardMenu.addItem(.separator())
+
+        let toggleTitle = guardStatus.enabled
+            ? "关闭反重力 SSD 防护（回迁日志）"
+            : "启用反重力 SSD 防护"
+        let toggleGuardItem = NSMenuItem(title: toggleTitle, action: #selector(toggleSsdGuard), keyEquivalent: "")
+        toggleGuardItem.target = self
+        toggleGuardItem.state = guardStatus.enabled ? .on : .off
+        toggleGuardItem.isEnabled = !guardStatus.isBusy
+        ssdGuardMenu.addItem(toggleGuardItem)
+
+        let syncItem = NSMenuItem(title: "立即同步新会话目录", action: #selector(syncSsdGuardNow), keyEquivalent: "")
+        syncItem.target = self
+        syncItem.isEnabled = guardStatus.enabled && !guardStatus.isBusy
+        ssdGuardMenu.addItem(syncItem)
+
+        ssdGuardMenu.addItem(.separator())
+
+        let sizeMenu = NSMenu()
+        for preset in AgySsdGuard.presetSizesMB {
+            let label: String
+            if preset == 1024 {
+                label = "1024 MB (1 GB)"
+            } else if preset == AgySsdGuard.defaultSizeMB {
+                label = "\(preset) MB（推荐）"
+            } else {
+                label = "\(preset) MB"
+            }
+            let item = NSMenuItem(title: label, action: #selector(selectSsdGuardPresetSize(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = preset
+            item.state = (guardStatus.configuredSizeMB == preset) ? .on : .off
+            item.isEnabled = !guardStatus.isBusy
+            sizeMenu.addItem(item)
+        }
+
+        sizeMenu.addItem(.separator())
+
+        let customSizeItem = NSMenuItem(
+            title: "自定义大小 (50–1024 MB)...",
+            action: #selector(promptCustomSsdGuardSize),
+            keyEquivalent: ""
+        )
+        customSizeItem.target = self
+        customSizeItem.isEnabled = !guardStatus.isBusy
+        sizeMenu.addItem(customSizeItem)
+
+        let sizeRoot = NSMenuItem(
+            title: "内存盘大小（当前 \(guardStatus.configuredSizeMB) MB）",
+            action: nil,
+            keyEquivalent: ""
+        )
+        sizeRoot.submenu = sizeMenu
+        ssdGuardMenu.addItem(sizeRoot)
+
+        let resetStatsItem = NSMenuItem(
+            title: "重置防护写入统计",
+            action: #selector(resetSsdGuardStats),
+            keyEquivalent: ""
+        )
+        resetStatsItem.target = self
+        resetStatsItem.isEnabled = !guardStatus.isBusy && guardStatus.totalSavedWriteBytes > 0
+        ssdGuardMenu.addItem(resetStatsItem)
+    }
+
+    @objc private func toggleSsdGuard() {
+        let status = AgySsdGuard.shared.currentStatus()
+        if status.isBusy { return }
+
+        if status.enabled {
+            AgySsdGuard.shared.disable { [weak self] result in
+                self?.rebuildSsdGuardMenu()
+                if case .failure(let err) = result {
+                    self?.showAlert(title: "关闭反重力 SSD 防护失败", message: err.localizedDescription)
+                }
+            }
+        } else {
+            AgySsdGuard.shared.enable { [weak self] result in
+                self?.rebuildSsdGuardMenu()
+                if case .failure(let err) = result {
+                    self?.showAlert(title: "启用反重力 SSD 防护失败", message: err.localizedDescription)
+                }
+            }
+        }
+    }
+
+    @objc private func syncSsdGuardNow() {
+        AgySsdGuard.shared.syncNow { [weak self] result in
+            self?.rebuildSsdGuardMenu()
+            switch result {
+            case .success(let count):
+                self?.showAlert(title: "同步完成", message: "当前已将 \(count) 个 Antigravity 会话的 tasks 目录接入内存盘。")
+            case .failure(let err):
+                self?.showAlert(title: "同步失败", message: err.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func selectSsdGuardPresetSize(_ sender: NSMenuItem) {
+        applySsdGuardSize(sender.tag)
+    }
+
+    @objc private func promptCustomSsdGuardSize() {
+        NSApp.activate(ignoringOtherApps: true)
+        let currentSize = AgySsdGuard.shared.configuredSizeMB
+        let alert = NSAlert()
+        alert.messageText = "设置反重力 SSD 防护内存盘大小"
+        alert.informativeText = "可调节范围为 50 MB – 1024 MB (1 GB)。若当前已开启防护，修改后将自动安全回迁并重建内存盘。"
+        alert.addButton(withTitle: "保存并应用")
+        alert.addButton(withTitle: "取消")
+
+        let picker = SsdGuardSizePickerView(initialSizeMB: currentSize)
+        alert.accessoryView = picker
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            applySsdGuardSize(picker.selectedSizeMB)
+        }
+    }
+
+    private func applySsdGuardSize(_ sizeMB: Int) {
+        AgySsdGuard.shared.setSizeMB(sizeMB) { [weak self] result in
+            self?.rebuildSsdGuardMenu()
+            if case .failure(let err) = result {
+                self?.showAlert(title: "调整内存盘大小失败", message: err.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func resetSsdGuardStats() {
+        AgySsdGuard.shared.resetSavedWriteStats()
+    }
+
     @objc private func showLogs() {
         refreshStatus()
         NSApp.activate(ignoringOtherApps: true)
@@ -382,6 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         confirm.addButton(withTitle: "取消")
         if confirm.runModal() != .alertFirstButtonReturn { return }
 
+        AgySsdGuard.shared.shutdownSynchronously(clearPreference: true)
         switch ServiceInstaller.uninstallDaemon() {
         case .success:
             refreshStatus()
