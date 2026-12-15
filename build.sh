@@ -185,10 +185,149 @@ build_variant() {
     lipo -info "$app_dir/Contents/MacOS/GemiProxy" "$app_dir/Contents/Helpers/gemiproxyd"
 
     if [[ "$MAKE_DMG" == "true" ]]; then
-        rm -f "$dmg_path"
-        hdiutil create -volname "GemiProxy" -srcfolder "$app_dir" -ov -format UDZO "$dmg_path"
-        echo "==> Created DMG: $dmg_path"
+        create_pretty_dmg "$app_dir" "$dmg_path" "$mode"
     fi
+}
+
+create_pretty_dmg() {
+    local app_dir="$1"
+    local dmg_path="$2"
+    local mode="$3"
+
+    local vol_name="GemiProxy"
+    local staging_dir="$DIST_DIR/.dmg-staging-$mode"
+    local rw_dmg="$DIST_DIR/.GemiProxy-$mode-rw.dmg"
+    local bg_tiff="$ROOT_DIR/assets/dmg-background.tiff"
+    local bg_1x="$ROOT_DIR/assets/dmg-background.png"
+    local bg_2x="$ROOT_DIR/assets/dmg-background@2x.png"
+    local vol_icon="$app_dir/Contents/Resources/AppIcon.icns"
+
+    # Window content size matches the 1x background dimensions (576x432);
+    # macOS Finder window bounds include ~28px title bar height.
+    local win_left=120
+    local win_top=120
+    local win_width=576
+    local win_height=432
+    local titlebar_height=28
+    local win_right=$((win_left + win_width))
+    local win_bottom=$((win_top + win_height + titlebar_height))
+
+    echo "==> 4. Creating styled drag-to-install DMG ($dmg_path)..."
+
+    rm -rf "$staging_dir" "$rw_dmg" "$dmg_path"
+    mkdir -p "$staging_dir/.background"
+
+    cp -R "$app_dir" "$staging_dir/GemiProxy.app"
+    ln -s /Applications "$staging_dir/Applications"
+
+    # Prepare Retina multi-resolution TIFF background if available
+    local bg_filename=""
+    if [[ -f "$bg_tiff" ]]; then
+        cp "$bg_tiff" "$staging_dir/.background/background.tiff"
+        bg_filename="background.tiff"
+    elif [[ -f "$bg_1x" && -f "$bg_2x" ]]; then
+        tiffutil -cathidpicheck "$bg_1x" "$bg_2x" -out "$staging_dir/.background/background.tiff" >/dev/null
+        bg_filename="background.tiff"
+    elif [[ -f "$bg_1x" ]]; then
+        cp "$bg_1x" "$staging_dir/.background/background.png"
+        bg_filename="background.png"
+    fi
+
+    if [[ -f "$vol_icon" ]]; then
+        cp "$vol_icon" "$staging_dir/.VolumeIcon.icns"
+    fi
+
+    # Detach any leftover volume with the same name
+    if [[ -d "/Volumes/$vol_name" ]]; then
+        hdiutil detach "/Volumes/$vol_name" -force >/dev/null 2>&1 || true
+    fi
+
+    # Compute staging size + 32 MB headroom for HFS+ metadata & .DS_Store
+    local staging_kb
+    staging_kb=$(du -sk "$staging_dir" | awk '{print $1}')
+    local dmg_size_mb=$(( (staging_kb / 1024) + 32 ))
+
+    hdiutil create \
+        -srcfolder "$staging_dir" \
+        -volname "$vol_name" \
+        -fs HFS+ \
+        -fsargs "-c c=64,a=16,e=16" \
+        -format UDRW \
+        -size "${dmg_size_mb}m" \
+        "$rw_dmg" >/dev/null
+
+    local attach_out
+    attach_out=$(hdiutil attach -readwrite -noverify -noautoopen "$rw_dmg")
+    local device
+    device=$(echo "$attach_out" | awk '/^\/dev\// {print $1; exit}')
+    local mount_dir
+    mount_dir=$(echo "$attach_out" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')
+
+    if [[ -z "$device" || -z "$mount_dir" ]]; then
+        echo "Error: Failed to attach temporary DMG."
+        rm -rf "$staging_dir" "$rw_dmg"
+        exit 1
+    fi
+
+    # Apply custom volume icon attribute & hide .app extension if SetFile is present
+    if command -v SetFile >/dev/null 2>&1; then
+        if [[ -f "$mount_dir/.VolumeIcon.icns" ]]; then
+            SetFile -a V "$mount_dir/.VolumeIcon.icns" || true
+            SetFile -a C "$mount_dir" || true
+        fi
+        SetFile -a E "$mount_dir/GemiProxy.app" || true
+    fi
+    chflags hidden "$mount_dir/.background" 2>/dev/null || true
+
+    # Configure Finder window appearance, Retina background, and icon positions
+    local bg_applescript=""
+    if [[ -n "$bg_filename" ]]; then
+        bg_applescript="set background picture of viewOptions to file \".background:$bg_filename\""
+    fi
+
+    osascript <<EOF
+tell application "Finder"
+    tell disk "$vol_name"
+        open
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set the bounds of container window to {$win_left, $win_top, $win_right, $win_bottom}
+        set viewOptions to the icon view options of container window
+        set arrangement of viewOptions to not arranged
+        set icon size of viewOptions to 84
+        set text size of viewOptions to 13
+        $bg_applescript
+        set position of item "GemiProxy.app" of container window to {224, 278}
+        set position of item "Applications" of container window to {445, 278}
+        close
+        open
+        update without registering applications
+        delay 2
+        close
+    end tell
+end tell
+EOF
+
+    # Ensure Finder flushes .DS_Store to disk before detaching
+    sync
+    sleep 1
+
+    local detach_ok=false
+    for _ in 1 2 3 4 5; do
+        if hdiutil detach "$device" -quiet 2>/dev/null; then
+            detach_ok=true
+            break
+        fi
+        sleep 1
+    done
+    if [[ "$detach_ok" != "true" ]]; then
+        hdiutil detach "$device" -force -quiet
+    fi
+
+    hdiutil convert "$rw_dmg" -format UDZO -imagekey zlib-level=9 -o "$dmg_path" >/dev/null
+    rm -rf "$staging_dir" "$rw_dmg"
+    echo "==> Created DMG: $dmg_path"
 }
 
 if [[ "$BUILD_MODE" == "all" ]]; then
