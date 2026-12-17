@@ -63,14 +63,18 @@ private struct BubbleContentView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(Color(nsColor: .labelColor))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 if let detail = message.detail, !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 11))
                         .foregroundColor(Color(nsColor: .secondaryLabelColor))
+                        .multilineTextAlignment(.leading)
                         .lineLimit(4)
+                        .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 11)
@@ -92,7 +96,8 @@ private struct BubbleContentView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .fixedSize()
+        .frame(maxWidth: 264)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func arrowView(pointsUp: Bool) -> some View {
@@ -151,6 +156,9 @@ final class BubblePanel: NSPanel {
 
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        if #available(macOS 13.0, *) {
+            hostingView.sizingOptions = [.intrinsicContentSize]
+        }
         contentView = hostingView
     }
 
@@ -189,7 +197,7 @@ final class BubblePanel: NSPanel {
     func reposition(relativeTo petPanel: NSPanel) {
         guard let message = currentMessage else { return }
 
-        let size = hostingView.fittingSize
+        var size = hostingView.fittingSize
         guard size.width > 0, size.height > 0 else { return }
 
         let petFrame = petPanel.frame
@@ -228,6 +236,13 @@ final class BubblePanel: NSPanel {
             currentArrowEdge = arrowEdge
             currentArrowOffsetX = arrowOffsetX
             renderContent(message: message, arrowEdge: arrowEdge, arrowOffsetX: arrowOffsetX)
+            let updatedSize = hostingView.fittingSize
+            if updatedSize.width > 0, updatedSize.height > 0 {
+                size = updatedSize
+                if arrowEdge == .top {
+                    originY = max(visible.minY + Self.screenPadding, petFrame.minY - size.height - Self.verticalGap)
+                }
+            }
         }
 
         let targetFrame = NSRect(

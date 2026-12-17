@@ -63,11 +63,13 @@ final class SessionStateEngine: ObservableObject {
         var lastErrorText: String?
         var stickyAlertUntil: Date?
         var cheeringUntil: Date?
+        var workingHoldUntil: Date?
         var lastEventAt: Date
     }
 
     private static let stickyErrorDuration: TimeInterval = 3.5
     private static let cheeringDuration: TimeInterval = 5.0
+    private static let minimumWorkingHoldDuration: TimeInterval = 1.8
     private static let zombieSessionTimeout: TimeInterval = 180.0
     private static let watchdogIntervalSeconds: Int = 15
 
@@ -145,7 +147,7 @@ final class SessionStateEngine: ObservableObject {
             if record.phase == .errored {
                 record.lastErrorText = nil
             }
-            if record.activeToolCalls.isEmpty {
+            if record.activeToolCalls.isEmpty && (record.workingHoldUntil ?? .distantPast) <= now {
                 record.phase = .thinking
             }
             sessions[key] = record
@@ -168,6 +170,7 @@ final class SessionStateEngine: ObservableObject {
                 record.activeToolCalls[callId] = active
                 record.lastToolSummary = active.displaySummary
             }
+            record.workingHoldUntil = now.addingTimeInterval(Self.minimumWorkingHoldDuration)
             record.phase = .working
             sessions[key] = record
 
@@ -187,11 +190,13 @@ final class SessionStateEngine: ObservableObject {
                 record.stickyAlertUntil = now.addingTimeInterval(Self.stickyErrorDuration)
             }
 
-            record.phase = record.activeToolCalls.isEmpty ? .thinking : .working
+            record.workingHoldUntil = now.addingTimeInterval(Self.minimumWorkingHoldDuration)
+            record.phase = .working
             sessions[key] = record
 
         case "Stop":
             record.activeToolCalls.removeAll()
+            record.workingHoldUntil = nil
             let reason = (event.terminationReason ?? "").uppercased()
             if reason == "USER_CANCELED" || reason == "CANCELLED" || reason == "CANCELED" {
                 sessions.removeValue(forKey: key)
@@ -288,6 +293,13 @@ final class SessionStateEngine: ObservableObject {
                 record.stickyAlertUntil = nil
                 sessions[key] = record
             }
+            if let hold = record.workingHoldUntil, hold <= now {
+                record.workingHoldUntil = nil
+                if record.activeToolCalls.isEmpty && record.phase == .working {
+                    record.phase = .thinking
+                }
+                sessions[key] = record
+            }
             if let cheering = record.cheeringUntil, cheering <= now {
                 sessions.removeValue(forKey: key)
             }
@@ -296,10 +308,13 @@ final class SessionStateEngine: ObservableObject {
         let sortedRecords = sessions.values.sorted { $0.lastEventAt > $1.lastEventAt }
         activeSessionCount = sortedRecords.count
 
-        // Collect earliest scheduled expiration (sticky alert or cheering) for crisp UI transitions.
+        // Collect earliest scheduled expiration (sticky alert, working hold, or cheering) for crisp UI transitions.
         for record in sortedRecords {
             if let sticky = record.stickyAlertUntil, sticky > now {
                 nextExpiryDate = minDate(nextExpiryDate, sticky)
+            }
+            if let hold = record.workingHoldUntil, hold > now, record.activeToolCalls.isEmpty {
+                nextExpiryDate = minDate(nextExpiryDate, hold)
             }
             if let cheering = record.cheeringUntil, cheering > now {
                 nextExpiryDate = minDate(nextExpiryDate, cheering)

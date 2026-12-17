@@ -114,7 +114,7 @@ final class SpriteAnimator {
         frameCursor = 0
         renderFrame(at: spec.frames.first ?? 0)
 
-        if currentState == .doze {
+        if currentState == .doze && spec.frames.count <= 1 {
             scheduleNextDozeBlink(spec: spec)
             return
         }
