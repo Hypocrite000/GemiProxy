@@ -4,8 +4,8 @@
   "displayName": "星光猫娘",
   "columns": 7,
   "rows": 4,
-  "frameWidth": 256,
-  "frameHeight": 256,
+  "frameWidth": 320,
+  "frameHeight": 320,
   "defaultPointSize": 160,
   "states": {
     "idle": {

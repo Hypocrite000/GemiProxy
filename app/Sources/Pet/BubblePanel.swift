@@ -29,6 +29,7 @@ private struct BubbleContentView: View {
     let message: BubbleMessage
     let arrowEdge: BubbleArrowEdge
     let arrowOffsetX: CGFloat
+    let maxContentWidth: CGFloat
 
     private var accentColor: Color {
         switch message.style {
@@ -54,13 +55,13 @@ private struct BubbleContentView: View {
                 arrowView(pointsUp: true)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Image(systemName: iconName)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(accentColor)
                     Text(message.title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Color(nsColor: .labelColor))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -68,7 +69,7 @@ private struct BubbleContentView: View {
 
                 if let detail = message.detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 11))
+                        .font(.system(size: 14))
                         .foregroundColor(Color(nsColor: .secondaryLabelColor))
                         .multilineTextAlignment(.leading)
                         .lineLimit(4)
@@ -77,9 +78,9 @@ private struct BubbleContentView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .frame(minWidth: 120, maxWidth: 248, alignment: .leading)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .frame(minWidth: min(140, maxContentWidth), maxWidth: maxContentWidth, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
@@ -96,7 +97,7 @@ private struct BubbleContentView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .frame(maxWidth: 264)
+        .frame(maxWidth: maxContentWidth + 16)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -124,6 +125,7 @@ final class BubblePanel: NSPanel {
     private var currentMessage: BubbleMessage?
     private var currentArrowEdge: BubbleArrowEdge = .bottom
     private var currentArrowOffsetX: CGFloat = 0
+    private var currentMaxContentWidth: CGFloat = 288
     private var autoHideTimer: DispatchSourceTimer?
 
     override var canBecomeKey: Bool { false }
@@ -170,7 +172,13 @@ final class BubblePanel: NSPanel {
     func show(message: BubbleMessage, relativeTo petPanel: NSPanel, autoHideAfter: TimeInterval? = nil) {
         cancelAutoHideTimer()
         currentMessage = message
-        renderContent(message: message, arrowEdge: currentArrowEdge, arrowOffsetX: currentArrowOffsetX)
+        currentMaxContentWidth = computeMaxContentWidth(for: petPanel)
+        renderContent(
+            message: message,
+            arrowEdge: currentArrowEdge,
+            arrowOffsetX: currentArrowOffsetX,
+            maxContentWidth: currentMaxContentWidth
+        )
         reposition(relativeTo: petPanel)
 
         if attachedParent !== petPanel {
@@ -196,6 +204,17 @@ final class BubblePanel: NSPanel {
     /// Recomputes bubble origin, flips below the pet if near the top edge, and clamps inside the visible screen.
     func reposition(relativeTo petPanel: NSPanel) {
         guard let message = currentMessage else { return }
+
+        let targetMaxWidth = computeMaxContentWidth(for: petPanel)
+        if abs(targetMaxWidth - currentMaxContentWidth) > 1.0 {
+            currentMaxContentWidth = targetMaxWidth
+            renderContent(
+                message: message,
+                arrowEdge: currentArrowEdge,
+                arrowOffsetX: currentArrowOffsetX,
+                maxContentWidth: currentMaxContentWidth
+            )
+        }
 
         var size = hostingView.fittingSize
         guard size.width > 0, size.height > 0 else { return }
@@ -235,7 +254,12 @@ final class BubblePanel: NSPanel {
         if arrowEdge != currentArrowEdge || abs(arrowOffsetX - currentArrowOffsetX) > 1.0 {
             currentArrowEdge = arrowEdge
             currentArrowOffsetX = arrowOffsetX
-            renderContent(message: message, arrowEdge: arrowEdge, arrowOffsetX: arrowOffsetX)
+            renderContent(
+                message: message,
+                arrowEdge: arrowEdge,
+                arrowOffsetX: arrowOffsetX,
+                maxContentWidth: currentMaxContentWidth
+            )
             let updatedSize = hostingView.fittingSize
             if updatedSize.width > 0, updatedSize.height > 0 {
                 size = updatedSize
@@ -256,12 +280,27 @@ final class BubblePanel: NSPanel {
         }
     }
 
-    private func renderContent(message: BubbleMessage, arrowEdge: BubbleArrowEdge, arrowOffsetX: CGFloat) {
+    private func computeMaxContentWidth(for petPanel: NSPanel) -> CGFloat {
+        let petFrame = petPanel.frame
+        let screen = screenFor(rect: petFrame)
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let desired = (petFrame.width * 1.8).rounded()
+        let screenCap = max(200, visible.width - Self.screenPadding * 2 - 24)
+        return min(max(desired, 220), min(460, screenCap))
+    }
+
+    private func renderContent(
+        message: BubbleMessage,
+        arrowEdge: BubbleArrowEdge,
+        arrowOffsetX: CGFloat,
+        maxContentWidth: CGFloat
+    ) {
         hostingView.rootView = AnyView(
             BubbleContentView(
                 message: message,
                 arrowEdge: arrowEdge,
-                arrowOffsetX: arrowOffsetX
+                arrowOffsetX: arrowOffsetX,
+                maxContentWidth: maxContentWidth
             )
         )
         hostingView.layoutSubtreeIfNeeded()
