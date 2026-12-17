@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var menu: NSMenu!
@@ -10,7 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var autoProxyItem: NSMenuItem!
     private var customProxyItem: NSMenuItem!
     private var domainsMenu: NSMenu!
+    private var petMenu: NSMenu!
 
+    private let petController = PetModuleController()
     private var lastStatus: DaemonStatus?
     private var pollTimer: Timer?
 
@@ -66,12 +69,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         setupMenu()
+        petController.startIfEnabled()
         refreshStatus()
 
         // Lightweight background refresh every 5 seconds to keep icon in sync
         pollTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            self?.refreshStatus()
+            Task { @MainActor [weak self] in
+                self?.refreshStatus()
+            }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        petController.shutdown()
     }
 
     private func setupMenu() {
@@ -107,6 +119,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let domainsRoot = NSMenuItem(title: "目标域名管理", action: nil, keyEquivalent: "")
         domainsRoot.submenu = domainsMenu
         menu.addItem(domainsRoot)
+
+        // Embedded Desktop Pet submenu (lazy-loaded when enabled)
+        petMenu = NSMenu()
+        let petRoot = NSMenuItem(title: "桌宠", action: nil, keyEquivalent: "")
+        petRoot.submenu = petMenu
+        menu.addItem(petRoot)
 
         menu.addItem(.separator())
 
@@ -198,6 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "手动：\(configuredUpstream)（点击修改）"
 
         rebuildDomainsMenu()
+        petController.updateProxyStatus(status)
+        petController.populateSubmenu(petMenu)
 
         guard let s = status else {
             statusHeaderItem.title = "○ 后台服务未安装（点击启用将自动安装）"
@@ -405,8 +425,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory) // Menu bar only, no Dock icon
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory) // Menu bar only, no Dock icon
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}
