@@ -29,7 +29,8 @@ private struct BubbleContentView: View {
     let message: BubbleMessage
     let arrowEdge: BubbleArrowEdge
     let arrowOffsetX: CGFloat
-    let maxContentWidth: CGFloat
+    let minContentWidth: CGFloat
+    let maxContentWidth: CGFloat?
 
     private var accentColor: Color {
         switch message.style {
@@ -75,12 +76,11 @@ private struct BubbleContentView: View {
                         .lineLimit(4)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .frame(minWidth: min(140, maxContentWidth), maxWidth: maxContentWidth, alignment: .leading)
+            .frame(minWidth: minContentWidth, maxWidth: maxContentWidth, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
@@ -97,8 +97,6 @@ private struct BubbleContentView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .frame(maxWidth: maxContentWidth + 16)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func arrowView(pointsUp: Bool) -> some View {
@@ -120,19 +118,20 @@ final class BubblePanel: NSPanel {
     private static let verticalGap: CGFloat = 2.0
     private static let screenPadding: CGFloat = 8.0
 
-    private let hostingView: NSHostingView<AnyView>
+    private let hostingController: NSHostingController<AnyView>
     private weak var attachedParent: NSPanel?
     private var currentMessage: BubbleMessage?
     private var currentArrowEdge: BubbleArrowEdge = .bottom
     private var currentArrowOffsetX: CGFloat = 0
     private var currentMaxContentWidth: CGFloat = 288
+    private var currentContentSize: CGSize = .zero
     private var autoHideTimer: DispatchSourceTimer?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
     init() {
-        self.hostingView = NSHostingView(rootView: AnyView(EmptyView()))
+        self.hostingController = NSHostingController(rootView: AnyView(EmptyView()))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 160, height: 56),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -156,10 +155,13 @@ final class BubblePanel: NSPanel {
             .stationary,
         ]
 
+        let hostingView = hostingController.view
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         if #available(macOS 13.0, *) {
-            hostingView.sizingOptions = [.intrinsicContentSize]
+            // Size the panel explicitly from two-pass measurement instead of intrinsicContentSize,
+            // which underestimates wrapped multiline Text height on NSHostingView.
+            hostingController.sizingOptions = []
         }
         contentView = hostingView
     }
@@ -206,7 +208,7 @@ final class BubblePanel: NSPanel {
         guard let message = currentMessage else { return }
 
         let targetMaxWidth = computeMaxContentWidth(for: petPanel)
-        if abs(targetMaxWidth - currentMaxContentWidth) > 1.0 {
+        if abs(targetMaxWidth - currentMaxContentWidth) > 1.0 || currentContentSize.width <= 0 || currentContentSize.height <= 0 {
             currentMaxContentWidth = targetMaxWidth
             renderContent(
                 message: message,
@@ -216,7 +218,7 @@ final class BubblePanel: NSPanel {
             )
         }
 
-        var size = hostingView.fittingSize
+        var size = currentContentSize
         guard size.width > 0, size.height > 0 else { return }
 
         let petFrame = petPanel.frame
@@ -260,9 +262,8 @@ final class BubblePanel: NSPanel {
                 arrowOffsetX: arrowOffsetX,
                 maxContentWidth: currentMaxContentWidth
             )
-            let updatedSize = hostingView.fittingSize
-            if updatedSize.width > 0, updatedSize.height > 0 {
-                size = updatedSize
+            if currentContentSize.width > 0, currentContentSize.height > 0 {
+                size = currentContentSize
                 if arrowEdge == .top {
                     originY = max(visible.minY + Self.screenPadding, petFrame.minY - size.height - Self.verticalGap)
                 }
@@ -289,21 +290,59 @@ final class BubblePanel: NSPanel {
         return min(max(desired, 220), min(460, screenCap))
     }
 
+    /// Measures the bubble using two passes: shrink-wraps short content between min/max width,
+    /// then queries exact wrapped height for that concrete width via `sizeThatFits(in:)`.
+    private func measureContentSize(
+        message: BubbleMessage,
+        arrowEdge: BubbleArrowEdge,
+        arrowOffsetX: CGFloat,
+        maxContentWidth: CGFloat
+    ) -> CGSize {
+        let minContentWidth = min(140, maxContentWidth)
+        let minPanelWidth = minContentWidth + 16
+        let maxPanelWidth = maxContentWidth + 16
+
+        let widthProbe = NSHostingController(
+            rootView: BubbleContentView(
+                message: message,
+                arrowEdge: arrowEdge,
+                arrowOffsetX: arrowOffsetX,
+                minContentWidth: minContentWidth,
+                maxContentWidth: nil
+            )
+        )
+        let idealSize = widthProbe.sizeThatFits(
+            in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        )
+        let targetWidth = ceil(min(max(idealSize.width, minPanelWidth), maxPanelWidth))
+        let fitted = hostingController.sizeThatFits(
+            in: CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        )
+        return CGSize(width: targetWidth, height: ceil(max(fitted.height, 0)))
+    }
+
     private func renderContent(
         message: BubbleMessage,
         arrowEdge: BubbleArrowEdge,
         arrowOffsetX: CGFloat,
         maxContentWidth: CGFloat
     ) {
-        hostingView.rootView = AnyView(
+        hostingController.rootView = AnyView(
             BubbleContentView(
                 message: message,
                 arrowEdge: arrowEdge,
                 arrowOffsetX: arrowOffsetX,
+                minContentWidth: min(140, maxContentWidth),
                 maxContentWidth: maxContentWidth
             )
         )
-        hostingView.layoutSubtreeIfNeeded()
+        hostingController.view.layoutSubtreeIfNeeded()
+        currentContentSize = measureContentSize(
+            message: message,
+            arrowEdge: arrowEdge,
+            arrowOffsetX: arrowOffsetX,
+            maxContentWidth: maxContentWidth
+        )
     }
 
     private func detachFromParent() {
