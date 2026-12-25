@@ -60,7 +60,12 @@ impl DaemonController {
     pub fn new() -> Self {
         Self {
             enabled: false,
-            domains: vec!["googleapis.com".to_string()],
+            domains: vec![
+                "googleapis.com".to_string(),
+                "google.com".to_string(),
+                "googleusercontent.com".to_string(),
+                "gstatic.com".to_string(),
+            ],
             upstream_mode: Arc::new(RwLock::new("auto".to_string())),
             pool: Arc::new(RwLock::new(FakeIpPool::new())),
             stats: Arc::new(ProxyStats::new()),

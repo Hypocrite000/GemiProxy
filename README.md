@@ -16,7 +16,7 @@
   - 使用 `198.19.200.0/24` Fake-IP 网段，完全避开 Clash 默认的 `198.18.0.0/16`。
 - **可自定义目标域名（多选预设 + 手动编辑，实时热生效）**：
   - 托盘菜单 **「目标域名管理」** 内置多选预设，可同时勾选接管多个 AI 客户端流量：
-    - **Gemini**：`googleapis.com`、`google.com`（默认开启）
+    - **Gemini**：`googleapis.com`、`google.com`、`googleusercontent.com`、`gstatic.com`（默认开启）
     - **ChatGPT**：`openai.com`、`chatgpt.com`、`oaistatic.com`、`oaiusercontent.com`、`oaistatsig.com`
   - 同时保留 **「编辑域名列表...」**（`⌘D`，多行编辑器，支持 `#` 注释与 `*.` 前缀），保存后立刻动态更新 `/etc/resolver/` 并刷新系统 DNS 缓存，无需重启。
 - **免密一键开关**：首次开启时弹出一次管理员密码框安装 `LaunchDaemon`，之后在菜单栏点开关即可秒切，无需重复输密码。

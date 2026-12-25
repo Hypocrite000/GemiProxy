@@ -21,7 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keyUpstream = "GemiProxy.Upstream"
     private let keyDomains = "GemiProxy.Domains"
 
-    private static let geminiPresetDomains = ["googleapis.com", "google.com"]
+    private static let geminiPresetDomains = [
+        "googleapis.com",
+        "google.com",
+        "googleusercontent.com",
+        "gstatic.com",
+    ]
     private static let chatGPTPresetDomains = [
         "openai.com",
         "chatgpt.com",
@@ -160,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         domainsMenu.addItem(.separator())
 
         let pGemini = NSMenuItem(
-            title: "Gemini（googleapis.com, google.com）",
+            title: "Gemini（googleapis.com, google.com 等）",
             action: #selector(togglePresetGemini),
             keyEquivalent: ""
         )
