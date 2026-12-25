@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "gemiproxyd"
-version = "0.1.4-pet.1"
+version = "0.1.4-pet.2"
 dependencies = [
  "libc",
  "serde",
