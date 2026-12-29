@@ -7,6 +7,7 @@ struct DaemonStatus: Codable {
     let enabled: Bool
     let upstream_mode: String
     let resolved_upstream: String?
+    let fake_ip_cidr: String?
     let domains: [String]
     let active_connections: Int
     let total_connections: UInt64

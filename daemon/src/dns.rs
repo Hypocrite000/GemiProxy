@@ -4,24 +4,94 @@ use std::sync::{Arc, RwLock};
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 
-/// Fake-IP subnet: 198.19.200.0/24 (RFC 2544 benchmark range, avoids Clash's 198.18.0.0/16).
-pub const FAKE_IP_PREFIX: [u8; 3] = [198, 19, 200];
-pub const FAKE_IP_CIDR: &str = "198.19.200.0/24";
+/// A `/24` IPv4 subnet used for Fake-IP allocation (host range `.1..=.254`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FakeIpSubnet {
+    pub prefix: [u8; 3],
+}
 
-/// Maps domains <-> Fake-IPs in 198.19.200.1..=254.
-#[derive(Default)]
+impl FakeIpSubnet {
+    pub const fn new(a: u8, b: u8, c: u8) -> Self {
+        Self { prefix: [a, b, c] }
+    }
+
+    pub fn cidr(&self) -> String {
+        format!("{}.{}.{}.0/24", self.prefix[0], self.prefix[1], self.prefix[2])
+    }
+
+    pub fn network_u32(&self) -> u32 {
+        u32::from(Ipv4Addr::new(self.prefix[0], self.prefix[1], self.prefix[2], 0))
+    }
+
+    pub const fn mask_u32(&self) -> u32 {
+        0xFFFF_FF00
+    }
+
+    pub fn host_ip(&self, host: u8) -> Ipv4Addr {
+        Ipv4Addr::new(self.prefix[0], self.prefix[1], self.prefix[2], host)
+    }
+
+    /// Returns true if this `/24` lies inside RFC 1918 private address space
+    /// (`10.0.0.0/8`, `172.16.0.0/12`, or `192.168.0.0/16`), which proxy tools
+    /// bypass by default in both System Proxy and TUN modes.
+    pub const fn is_rfc1918(&self) -> bool {
+        let [a, b, _] = self.prefix;
+        a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)
+    }
+}
+
+/// Ordered candidate pool of cold RFC 1918 `/24` subnets.
+/// Selected in order while skipping any subnet overlapping active interfaces or routes.
+pub const CANDIDATE_SUBNETS: &[FakeIpSubnet] = &[
+    // High end of 172.16.0.0/12 (rarely used by home/corporate LANs)
+    FakeIpSubnet::new(172, 31, 254),
+    FakeIpSubnet::new(172, 31, 253),
+    FakeIpSubnet::new(172, 30, 254),
+    FakeIpSubnet::new(172, 29, 254),
+    // High end of 192.168.0.0/16
+    FakeIpSubnet::new(192, 168, 254),
+    FakeIpSubnet::new(192, 168, 253),
+    FakeIpSubnet::new(192, 168, 240),
+    // High end of 10.0.0.0/8
+    FakeIpSubnet::new(10, 254, 254),
+    FakeIpSubnet::new(10, 254, 253),
+];
+
+/// Last-resort fallback subnet (RFC 2544) if every RFC 1918 candidate is occupied.
+pub const FALLBACK_SUBNET: FakeIpSubnet = FakeIpSubnet::new(198, 19, 200);
+
+/// Maps domains <-> Fake-IPs in `<prefix>.1..=.254`.
 pub struct FakeIpPool {
+    subnet: FakeIpSubnet,
     domain_to_ip: HashMap<String, Ipv4Addr>,
     ip_to_domain: HashMap<Ipv4Addr, String>,
     next_host: u8,
 }
 
+impl Default for FakeIpPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FakeIpPool {
     pub fn new() -> Self {
         Self {
+            subnet: CANDIDATE_SUBNETS[0],
             domain_to_ip: HashMap::new(),
             ip_to_domain: HashMap::new(),
             next_host: 1,
+        }
+    }
+
+    pub fn subnet(&self) -> FakeIpSubnet {
+        self.subnet
+    }
+
+    pub fn set_subnet(&mut self, subnet: FakeIpSubnet) {
+        if self.subnet != subnet {
+            self.subnet = subnet;
+            self.clear();
         }
     }
 
@@ -37,7 +107,7 @@ impl FakeIpPool {
         };
         self.next_host = if host >= 254 { 1 } else { host + 1 };
 
-        let ip = Ipv4Addr::new(FAKE_IP_PREFIX[0], FAKE_IP_PREFIX[1], FAKE_IP_PREFIX[2], host);
+        let ip = self.subnet.host_ip(host);
         if let Some(old_domain) = self.ip_to_domain.insert(ip, key.clone()) {
             self.domain_to_ip.remove(&old_domain);
         }
@@ -165,4 +235,23 @@ fn handle_dns_packet(req: &[u8], pool: &Arc<RwLock<FakeIpPool>>) -> Option<Vec<u
     }
 
     Some(resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fake_ip_pool_subnet_switch() {
+        let mut pool = FakeIpPool::new();
+        assert_eq!(pool.subnet(), FakeIpSubnet::new(172, 31, 254));
+        let ip1 = pool.get_or_alloc("googleapis.com");
+        assert_eq!(ip1, Ipv4Addr::new(172, 31, 254, 1));
+        assert_eq!(pool.lookup_domain(ip1).as_deref(), Some("googleapis.com"));
+
+        pool.set_subnet(FakeIpSubnet::new(192, 168, 254));
+        assert_eq!(pool.lookup_domain(ip1), None);
+        let ip2 = pool.get_or_alloc("googleapis.com");
+        assert_eq!(ip2, Ipv4Addr::new(192, 168, 254, 1));
+    }
 }

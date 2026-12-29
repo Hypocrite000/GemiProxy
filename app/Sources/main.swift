@@ -233,7 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if s.enabled {
             let upstreamDesc = s.resolved_upstream ?? "未检测到系统代理"
-            statusHeaderItem.title = "● 运行中 · \(upstreamDesc) · 活跃 \(s.active_connections)"
+            let cidrSuffix = s.fake_ip_cidr.map { " · \($0)" } ?? ""
+            statusHeaderItem.title = "● 运行中 · \(upstreamDesc) · 活跃 \(s.active_connections)\(cidrSuffix)"
             toggleItem.title = "关闭 GemiProxy"
             toggleItem.state = .on
         } else {
