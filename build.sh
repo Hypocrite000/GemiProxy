@@ -44,11 +44,15 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
-SWIFT_SOURCES=(
-    "$ROOT_DIR/app/Sources/IPCClient.swift"
-    "$ROOT_DIR/app/Sources/ServiceInstaller.swift"
-    "$ROOT_DIR/app/Sources/StatusIcon.swift"
-    "$ROOT_DIR/app/Sources/main.swift"
+SWIFT_SOURCES=()
+while IFS= read -r src; do
+    SWIFT_SOURCES+=("$src")
+done < <(find "$ROOT_DIR/app/Sources" -type f -name '*.swift' | LC_ALL=C sort)
+
+SWIFT_FRAMEWORKS=(
+    -framework AppKit
+    -framework SwiftUI
+    -framework QuartzCore
 )
 
 ensure_rust_target() {
@@ -135,17 +139,17 @@ build_variant() {
 
     case "$mode" in
         native)
-            swiftc -O "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O "${SWIFT_SOURCES[@]}" "${SWIFT_FRAMEWORKS[@]}" -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         arm64)
-            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" "${SWIFT_FRAMEWORKS[@]}" -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         x86_64)
-            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$app_dir/Contents/MacOS/GemiProxy"
+            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" "${SWIFT_FRAMEWORKS[@]}" -o "$app_dir/Contents/MacOS/GemiProxy"
             ;;
         universal)
-            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$DIST_DIR/GemiProxy-arm64"
-            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" -framework AppKit -o "$DIST_DIR/GemiProxy-x86_64"
+            swiftc -O -target arm64-apple-macos13.0 "${SWIFT_SOURCES[@]}" "${SWIFT_FRAMEWORKS[@]}" -o "$DIST_DIR/GemiProxy-arm64"
+            swiftc -O -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}" "${SWIFT_FRAMEWORKS[@]}" -o "$DIST_DIR/GemiProxy-x86_64"
             lipo -create "$DIST_DIR/GemiProxy-arm64" "$DIST_DIR/GemiProxy-x86_64" -output "$app_dir/Contents/MacOS/GemiProxy"
             rm -f "$DIST_DIR/GemiProxy-arm64" "$DIST_DIR/GemiProxy-x86_64"
             ;;
@@ -159,6 +163,11 @@ build_variant() {
     # Copy menu bar tray template icons (@1x and @2x)
     cp "$ROOT_DIR/app/Resources/TrayIconTemplate.png" "$app_dir/Contents/Resources/" 2>/dev/null || true
     cp "$ROOT_DIR/app/Resources/TrayIconTemplate@2x.png" "$app_dir/Contents/Resources/" 2>/dev/null || true
+
+    # Copy Desktop Pet sprite packs if present
+    if [[ -d "$ROOT_DIR/app/Resources/Packs" ]]; then
+        cp -R "$ROOT_DIR/app/Resources/Packs" "$app_dir/Contents/Resources/Packs"
+    fi
 
     # Generate AppIcon.icns from AppIcon.png using native macOS sips + iconutil
     local icon_src="$ROOT_DIR/app/Resources/AppIcon.png"

@@ -3,7 +3,7 @@ mod ipc;
 mod pf;
 mod proxy;
 
-use ipc::{run_ipc_server, DaemonController, SOCKET_PATH};
+use ipc::{run_conflict_watchdog, run_ipc_server, DaemonController, SOCKET_PATH};
 use pf::force_cleanup_all;
 use std::env;
 use std::fs;
@@ -38,14 +38,20 @@ async fn main() {
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
             });
-        let mut ctrl = DaemonController::new();
-        if let Err(e) = ctrl.enable(upstream, domains).await {
+        let ctrl = Arc::new(Mutex::new(DaemonController::new()));
+        if let Err(e) = ctrl.lock().await.enable(upstream, domains).await {
             eprintln!("Failed to start GemiProxy: {}", e);
             std::process::exit(1);
         }
-        eprintln!("GemiProxy running in foreground. Press Ctrl+C to stop and clean up.");
+        let cidr = ctrl.lock().await.current_subnet().cidr();
+        eprintln!(
+            "GemiProxy running in foreground (Fake-IP: {}). Press Ctrl+C to stop and clean up.",
+            cidr
+        );
+        let watchdog = tokio::spawn(run_conflict_watchdog(Arc::clone(&ctrl)));
         wait_for_shutdown_signal().await;
-        ctrl.disable().await;
+        watchdog.abort();
+        ctrl.lock().await.disable().await;
         return;
     }
 
@@ -55,6 +61,7 @@ async fn main() {
 
     let ctrl = Arc::new(Mutex::new(DaemonController::new()));
     let ctrl_ipc = Arc::clone(&ctrl);
+    let watchdog = tokio::spawn(run_conflict_watchdog(Arc::clone(&ctrl)));
 
     tokio::select! {
         res = run_ipc_server(ctrl_ipc) => {
@@ -67,6 +74,7 @@ async fn main() {
         }
     }
 
+    watchdog.abort();
     ctrl.lock().await.disable().await;
     let _ = fs::remove_file(SOCKET_PATH);
 }

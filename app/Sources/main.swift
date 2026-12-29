@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var menu: NSMenu!
@@ -10,7 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var autoProxyItem: NSMenuItem!
     private var customProxyItem: NSMenuItem!
     private var domainsMenu: NSMenu!
+    private var petMenu: NSMenu!
 
+    private let petController = PetModuleController()
     private var lastStatus: DaemonStatus?
     private var pollTimer: Timer?
 
@@ -18,7 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keyUpstream = "GemiProxy.Upstream"
     private let keyDomains = "GemiProxy.Domains"
 
-    private static let geminiPresetDomains = ["googleapis.com", "google.com"]
+    private static let geminiPresetDomains = [
+        "googleapis.com",
+        "google.com",
+        "googleusercontent.com",
+        "gstatic.com",
+    ]
     private static let chatGPTPresetDomains = [
         "openai.com",
         "chatgpt.com",
@@ -66,12 +74,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         setupMenu()
+        petController.startIfEnabled()
         refreshStatus()
 
         // Lightweight background refresh every 5 seconds to keep icon in sync
         pollTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            self?.refreshStatus()
+            Task { @MainActor [weak self] in
+                self?.refreshStatus()
+            }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        petController.shutdown()
     }
 
     private func setupMenu() {
@@ -108,6 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         domainsRoot.submenu = domainsMenu
         menu.addItem(domainsRoot)
 
+        // Embedded Desktop Pet submenu (lazy-loaded when enabled)
+        petMenu = NSMenu()
+        let petRoot = NSMenuItem(title: "桌宠", action: nil, keyEquivalent: "")
+        petRoot.submenu = petMenu
+        menu.addItem(petRoot)
+
         menu.addItem(.separator())
 
         let logsItem = NSMenuItem(title: "查看最近连接日志", action: #selector(showLogs), keyEquivalent: "l")
@@ -142,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         domainsMenu.addItem(.separator())
 
         let pGemini = NSMenuItem(
-            title: "Gemini（googleapis.com, google.com）",
+            title: "Gemini（googleapis.com, google.com 等）",
             action: #selector(togglePresetGemini),
             keyEquivalent: ""
         )
@@ -198,6 +221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "手动：\(configuredUpstream)（点击修改）"
 
         rebuildDomainsMenu()
+        petController.updateProxyStatus(status)
+        petController.populateSubmenu(petMenu)
 
         guard let s = status else {
             statusHeaderItem.title = "○ 后台服务未安装（点击启用将自动安装）"
@@ -208,7 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if s.enabled {
             let upstreamDesc = s.resolved_upstream ?? "未检测到系统代理"
-            statusHeaderItem.title = "● 运行中 · \(upstreamDesc) · 活跃 \(s.active_connections)"
+            let cidrSuffix = s.fake_ip_cidr.map { " · \($0)" } ?? ""
+            statusHeaderItem.title = "● 运行中 · \(upstreamDesc) · 活跃 \(s.active_connections)\(cidrSuffix)"
             toggleItem.title = "关闭 GemiProxy"
             toggleItem.state = .on
         } else {
@@ -405,8 +431,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory) // Menu bar only, no Dock icon
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory) // Menu bar only, no Dock icon
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}
